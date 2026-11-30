@@ -856,6 +856,7 @@ pre.report{white-space:pre-wrap;font-family:var(--f-mono);font-size:12.5px;backg
     ]});
     secs.push({sec:"Inquiries & deal bonus", rows:[
       {l:"Qualified project inquiries", v:fmtN(r.qualified), g:grade(r.qualified, CFG.qualifiedPerMonth*M, 0.5), sub:`target ${CFG.qualifiedPerMonth} a month · marketing deals with the land, market and timeline gates ticked in the CRM`},
+      {l:"Inquiries received", v:fmtN(r.inquiries), g:"na", sub: r.months.some(k=>state.kpis[k]?.meta?.inquiries!=null) ? "counted from Messenger" : "typed in at month end (Messenger not counted yet)"},
       {l:"Answered within 24 hrs", v:pct(r.answered24), g:grade(r.answered24, CFG.answered24, 0.947), sub:r.inquiries!=null?`${fmtN(r.answered)} of ${fmtN(r.inquiries - r.pendingInq)} Messenger inquiries${r.pendingInq?` (${r.pendingInq} still within 24 hrs)`:""}${r.avgReply!=null?` · average first reply ${r.avgReply.toFixed(1)} hrs`:""} · Sundays don't count · target 95%`:"Connect Messenger, or enter inquiries received and answered"},
       {l:"Passed to sales within 1 working day", v:r.qualified?`${fmtN(r.toSales)} of ${fmtN(r.qualified)}`:"—", g:r.qualified?grade((r.toSales||0)/r.qualified,1,0.9):"na", sub:"qualified leads go to sales within 1 working day"},
       {l:"Marketing leads in the CRM", v:fmtN(r.months.some(k=>state.kpis[k]?.crm)?r.months.reduce((a,k)=>a+(state.kpis[k]?.crm?.crmLeads||0),0):null), g:"na", sub:`new CRM deals with lead source Marketing dept${r.months.includes(ym(parse(CFG.trialStart)))?" · November includes BRICATO's Oct 20–31 leads":""}`},
@@ -1470,12 +1471,14 @@ tfoot td{border-bottom:none;font-weight:700} .total td{border-top:2px solid var(
       const subs = data.sources?.youtube?.subscribers;
       if (subs != null) await db.collection("kpis").doc(ym(new Date())).set({ month:ym(new Date()), meta:{ ytSubs:subs, ytSubsAt:Date.now() } }, { merge:true });
       // Messenger inquiries → inquiries received and answered within 24 hrs (only months fully covered by this check)
-      const inbox = data.inbox || {};
+      const inbox = data.inbox || {}, inboxSaved = [];
       if (inbox.months) for (const [k, v] of Object.entries(inbox.months)) {
         if (k+"-01" < since) continue;
         await db.collection("kpis").doc(k).set({ month:k, meta:{ inquiries:v.inquiries, answered24:v.answered24, inquiriesLate:v.late, inquiriesPending:v.pending, avgReplyHours:v.avgReplyHours, inboxAt:Date.now() } }, { merge:true });
+        inboxSaved.push(k);
       }
-      const sources = { ...(data.sources||{}), messenger: inbox.configured ? (inbox.error ? { configured:true, error:inbox.error } : { configured:true, count:inbox.conversations||0 }) : { configured:false }, insights: ins.configured ? { configured:true, used:ins.used||{}, errors:ins.errors||{}, count:Object.keys(ins.used||{}).length } : { configured:false } };
+      const inboxSummary = Object.entries(inbox.months||{}).sort().map(([k,v]) => `${monthName(parse(k+"-01"),{month:"short",year:"numeric"})}: ${v.inquiries} inquiries, ${v.answered24} answered within 24 hrs, ${v.late} late, ${v.pending} still open${inboxSaved.includes(k)?"":" (not saved: month only partly covered)"}`);
+      const sources = { ...(data.sources||{}), messenger: inbox.configured ? (inbox.error ? { configured:true, error:inbox.error } : { configured:true, count:inbox.conversations||0, summary:inboxSummary }) : { configured:false }, insights: ins.configured ? { configured:true, used:ins.used||{}, errors:ins.errors||{}, count:Object.keys(ins.used||{}).length } : { configured:false } };
       await ref.set({ lastRun:Date.now(), runningUntil:0, sources, lastResult:result, lastError:"", by:me }, { merge:true });
       if (force) toast(`Checked: ${result.matched} marked Posted, ${result.added} added`);
     } catch(e) {
@@ -1493,7 +1496,9 @@ tfoot td{border-bottom:none;font-weight:700} .total td{border-top:2px solid var(
     const s = state.reference?.platformSync || {}, src = s.sources || {};
     const tag = (name, k) => { const x = src[k]; if (!x) return el("span",{class:"sync-off"}, `${name}: not set up`);
       if (x.error) return el("span",{class:"sync-err",title:x.error}, `${name}: error`);
-      return x.configured ? el("span",{class:"sync-ok"}, `${name} ✓ ${x.count??0}`) : el("span",{class:"sync-off"}, `${name}: not set up`); };
+      if (!x.configured) return el("span",{class:"sync-off"}, `${name}: not set up`);
+      if (k==="messenger") return el("span",{class:"sync-ok",title:(x.summary&&x.summary.length?x.summary.join("\n"):"No inquiries found since the start of the check period")}, `${name} ✓ ${x.count??0} chats · ${(x.summary||[]).length ? "hover for inquiries" : "0 inquiries found"}`);
+      return el("span",{class:"sync-ok"}, `${name} ✓ ${x.count??0}`); };
     return [
       el("span",{}, syncing ? "Checking platforms…" : s.lastRun ? `Platforms checked ${new Date(s.lastRun).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}` : "Platforms not checked yet"),
       tag("YouTube","youtube"), tag("Facebook","facebook"), insightsTag(src.insights), tag("Messenger","messenger"), el("span",{class:"sync-off"},"LinkedIn and Website: counted from links in the planner"),
