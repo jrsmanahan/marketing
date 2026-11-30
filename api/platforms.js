@@ -170,6 +170,59 @@ async function facebookInsights(since) {
   return { configured: true, months, used, errors };
 }
 
+// Messenger inquiries: new conversations from customers and whether a person replied within 24 hours.
+// An "inquiry" starts when a customer writes after 7+ days of silence (or for the first time).
+// The automatic form reply doesn't count as an answer. Sundays don't count toward the 24 hours (inbox is Mon–Sat).
+const AUTO_REPLY_MARKERS = (process.env.MESSENGER_AUTO_REPLY || "please fill out the form|thanks for contacting us")
+  .split("|").map(s => s.trim().toLowerCase()).filter(Boolean);
+const QUIET_DAYS = 7;
+function manilaDay(ms) { return new Date(ms + 8 * 3600e3).getUTCDay(); } // 0 = Sunday
+// The time by which a reply is due: 24 hours later, pushed back by any Sunday hours in between (Manila time)
+function replyDeadline(startMs) {
+  let deadline = startMs + 24 * 3600e3;
+  for (let t = startMs; t < deadline; t += 3600e3) if (manilaDay(t) === 0) deadline += 3600e3;
+  return deadline;
+}
+async function messenger(since) {
+  const page = process.env.META_PAGE_ID, token = process.env.META_PAGE_TOKEN;
+  if (!page || !token) return { configured: false };
+  const g = `https://graph.facebook.com/${process.env.META_API_VERSION || "v23.0"}/`;
+  const sinceMs = new Date(since + "T00:00:00+08:00").getTime(), now = Date.now();
+  let url = `${g}${page}/conversations?platform=messenger&fields=updated_time,messages.limit(100){created_time,from,message}&limit=25&access_token=${encodeURIComponent(token)}`, guard = 0;
+  const months = {};
+  let conversations = 0;
+  while (url && guard++ < 40) {
+    const r = await getJSON(url);
+    const list = r.data || [];
+    for (const conv of list) {
+      conversations++;
+      const msgs = (conv.messages?.data || []).map(m => ({ at: new Date(m.created_time).getTime(), fromPage: String(m.from?.id) === String(page), text: String(m.message || "").toLowerCase() }))
+        .sort((a, b) => a.at - b.at);
+      let prevAt = null;
+      for (let i = 0; i < msgs.length; i++) {
+        const m = msgs[i];
+        const startsInquiry = !m.fromPage && (prevAt === null || m.at - prevAt > QUIET_DAYS * 864e5);
+        prevAt = m.at;
+        if (!startsInquiry || m.at < sinceMs) continue;
+        // first human reply from the page after this message
+        const reply = msgs.slice(i + 1).find(x => x.fromPage && !AUTO_REPLY_MARKERS.some(k => x.text.includes(k)) && x.at - m.at > 30e3);
+        const due = replyDeadline(m.at);
+        const month = new Date(m.at + 8 * 3600e3).toISOString().slice(0, 7);
+        const s = months[month] = months[month] || { inquiries: 0, answered24: 0, late: 0, pending: 0, replyHours: 0, replied: 0 };
+        s.inquiries++;
+        if (reply && reply.at <= due) s.answered24++;
+        else if (!reply && now < due) s.pending++;   // still within its 24 hours
+        else s.late++;
+        if (reply) { s.replied++; s.replyHours += (reply.at - m.at) / 3600e3; }
+      }
+    }
+    const last = list[list.length - 1];
+    url = r.paging?.next && last && new Date(last.updated_time).getTime() >= sinceMs ? r.paging.next : ""; // newest first: stop once threads are older than `since`
+  }
+  for (const s of Object.values(months)) { s.avgReplyHours = s.replied ? Math.round(s.replyHours / s.replied * 10) / 10 : null; delete s.replyHours; delete s.replied; }
+  return { configured: true, conversations, months };
+}
+
 module.exports = async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
@@ -183,7 +236,9 @@ module.exports = async (req, res) => {
     }
     let insights = null;
     try { insights = await facebookInsights(since); } catch (e) { insights = { configured: true, errors: { all: String(e.message || e).slice(0, 200) } }; }
-    res.status(200).json({ since, sources, items, insights });
+    let inbox = null;
+    try { inbox = await messenger(since); } catch (e) { inbox = { configured: true, error: String(e.message || e).slice(0, 200) }; }
+    res.status(200).json({ since, sources, items, insights, inbox });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e).slice(0, 200) });
   }
