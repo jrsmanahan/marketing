@@ -1479,7 +1479,7 @@ tfoot td{border-bottom:none;font-weight:700} .total td{border-top:2px solid var(
       }
       const inboxSummary = Object.entries(inbox.months||{}).sort().map(([k,v]) => `${monthName(parse(k+"-01"),{month:"short",year:"numeric"})}: ${v.inquiries} inquiries, ${v.answered24} answered within 24 hrs, ${v.late} late, ${v.pending} still open${inboxSaved.includes(k)?"":" (not saved: month only partly covered)"}`);
       const sources = { ...(data.sources||{}), messenger: inbox.configured ? (inbox.error ? { configured:true, error:inbox.error } : { configured:true, count:inbox.conversations||0, summary:inboxSummary }) : { configured:false }, insights: ins.configured ? { configured:true, used:ins.used||{}, errors:ins.errors||{}, count:Object.keys(ins.used||{}).length } : { configured:false } };
-      await ref.set({ lastRun:Date.now(), runningUntil:0, sources, lastResult:result, lastError:"", by:me }, { merge:true });
+      await ref.update({ lastRun:Date.now(), runningUntil:0, sources, lastResult:result, lastError:"", by:me });
       if (force) toast(`Checked: ${result.matched} marked Posted, ${result.added} added`);
     } catch(e) {
       await ref.set({ runningUntil:0, lastError:String(e.message||e), lastErrorAt:Date.now(), lastRun:Date.now() }, { merge:true }).catch(()=>{});
