@@ -744,7 +744,7 @@ pre.report{white-space:pre-wrap;font-family:var(--f-mono);font-size:12.5px;backg
   const plabel = p => p.kind==="baseline" ? `Baseline before BRICATO (${monthName(p.start,{month:"short",year:"numeric"})})` : p.kind==="month" ? monthName(p.start) :
     `${p.q===0?"Day 90 (trial)":"Quarter "+(p.q+1)}: ${monthName(p.start,{month:"short",year:"numeric"})} – ${monthName(addMonths(p.start,2),{month:"short",year:"numeric"})}`;
   const AUTO_FIELDS = ["qualified","closedDeals"];          // from the Prime Sales CRM
-  const META_FIELDS = ["views","engagement","followers","ytSubs"];  // from Facebook page insights and YouTube
+  const META_FIELDS = ["views","engagement","followers","ytSubs","inquiries","answered24"];  // from Facebook insights, YouTube and Messenger
   const snapVal = (k,f) => { const a = state.kpis[k]?.crm; if (a && AUTO_FIELDS.includes(f) && a[f]!=null) return Number(a[f]);
     const mt = state.kpis[k]?.meta; if (mt && META_FIELDS.includes(f) && mt[f]!=null) return Number(mt[f]); const v = state.kpis[k]?.[f]; if (v!=null && v!=="") return Number(v); if (k===BASE_KEY && f==="followers") return CFG.baseline.followers; return null; };
   const peso = n => "₱"+Number(n).toLocaleString("en-US");
@@ -800,7 +800,10 @@ pre.report{white-space:pre-wrap;font-family:var(--f-mono);font-size:12.5px;backg
       followers:fEnd, followersGained: fEnd!=null&&fStart!=null ? fEnd-fStart : null,
       ytSubs:yEnd, ytGained: yEnd!=null&&yStart!=null ? yEnd-yStart : null,
       views: sum("views"), engagement: sum("engagement"), inquiries, answered,
-      answered24: inquiries ? (answered||0)/inquiries : null, qualified: sum("qualified"), toSales: sum("toSales"), closedDeals: sum("closedDeals"),
+      // inquiries still inside their 24 hours aren't counted as missed yet
+      pendingInq: months.reduce((a,k)=>a+(Number(state.kpis[k]?.meta?.inquiriesPending)||0),0),
+      answered24: inquiries ? (answered||0)/Math.max(1, inquiries - months.reduce((a,k)=>a+(Number(state.kpis[k]?.meta?.inquiriesPending)||0),0)) : null,
+      avgReply: (() => { const v = months.map(k=>state.kpis[k]?.meta?.avgReplyHours).filter(x=>x!=null); return v.length ? v.reduce((a,b)=>a+b,0)/v.length : null; })(), qualified: sum("qualified"), toSales: sum("toSales"), closedDeals: sum("closedDeals"),
       snapsMissing: months.filter(k=>!state.kpis[k] && k<ym(new Date())), people,
       shoots: inP.filter(x=>x.type==="Shoot" && x.date<=upto).length, shootsDone: inP.filter(x=>x.type==="Shoot" && published(x)).length, docJorge: inP.filter(x=>x.needsDocJorge && !published(x)).length,
       notes: months.map(k=>state.kpis[k]?.notes).filter(Boolean) };
@@ -853,7 +856,7 @@ pre.report{white-space:pre-wrap;font-family:var(--f-mono);font-size:12.5px;backg
     ]});
     secs.push({sec:"Inquiries & deal bonus", rows:[
       {l:"Qualified project inquiries", v:fmtN(r.qualified), g:grade(r.qualified, CFG.qualifiedPerMonth*M, 0.5), sub:`target ${CFG.qualifiedPerMonth} a month · marketing deals with the land, market and timeline gates ticked in the CRM`},
-      {l:"Answered within 24 hrs", v:pct(r.answered24), g:grade(r.answered24, CFG.answered24, 0.947), sub:r.inquiries!=null?`${fmtN(r.answered)} of ${fmtN(r.inquiries)} inquiries · target 95%`:"Enter inquiries received and answered"},
+      {l:"Answered within 24 hrs", v:pct(r.answered24), g:grade(r.answered24, CFG.answered24, 0.947), sub:r.inquiries!=null?`${fmtN(r.answered)} of ${fmtN(r.inquiries - r.pendingInq)} Messenger inquiries${r.pendingInq?` (${r.pendingInq} still within 24 hrs)`:""}${r.avgReply!=null?` · average first reply ${r.avgReply.toFixed(1)} hrs`:""} · Sundays don't count · target 95%`:"Connect Messenger, or enter inquiries received and answered"},
       {l:"Passed to sales within 1 working day", v:r.qualified?`${fmtN(r.toSales)} of ${fmtN(r.qualified)}`:"—", g:r.qualified?grade((r.toSales||0)/r.qualified,1,0.9):"na", sub:"qualified leads go to sales within 1 working day"},
       {l:"Marketing leads in the CRM", v:fmtN(r.months.some(k=>state.kpis[k]?.crm)?r.months.reduce((a,k)=>a+(state.kpis[k]?.crm?.crmLeads||0),0):null), g:"na", sub:`new CRM deals with lead source Marketing dept${r.months.includes(ym(parse(CFG.trialStart)))?" · November includes BRICATO's Oct 20–31 leads":""}`},
       {l:"Consults / site visits", v:fmtN(r.months.some(k=>state.kpis[k]?.crm)?r.months.reduce((a,k)=>a+(state.kpis[k]?.crm?.consults||0),0):null), g:"na", sub:"Marketing dept deals that reached Site Inspection or later"},
@@ -905,7 +908,8 @@ pre.report{white-space:pre-wrap;font-family:var(--f-mono);font-size:12.5px;backg
         $("snapFields").replaceChildren(...flds.map(([f,l])=>el("label",{}, l, el("input",{type:"number",min:"0",id:"s-"+f,inputmode:"numeric"}))));
         for (const [f] of flds) $("s-"+f).value = s[f] ?? (p.kind==="baseline" && f==="followers" ? CFG.baseline.followers : "");
         $("s-notes").value = s.notes ?? ""; $("s-evidence").value = s.evidence ?? "";
-        for (const f of META_FIELDS) { const inp = $("s-"+f); if (inp && s.meta && s.meta[f]!=null) { inp.value = s.meta[f]; inp.readOnly = true; inp.title = f==="ytSubs" ? "From YouTube" : "From Facebook page insights"; inp.closest("label").append(el("span",{class:"hint",style:"font-weight:400"}, f==="ytSubs" ? "from YouTube" : "from Facebook")); } }
+        for (const f of META_FIELDS) { const inp = $("s-"+f); if (inp && s.meta && s.meta[f]!=null) { inp.value = s.meta[f]; inp.readOnly = true; const src = f==="ytSubs" ? "YouTube" : (f==="inquiries"||f==="answered24") ? "Messenger" : "Facebook";
+          inp.title = "From "+src; inp.closest("label").append(el("span",{class:"hint",style:"font-weight:400"}, "from "+src)); } }
         for (const f of AUTO_FIELDS) { const inp = $("s-"+f); if (inp && s.crm && s.crm[f]!=null) { inp.value = s.crm[f]; inp.readOnly = true; inp.title = "From the Prime Sales CRM (Marketing dept deals)"; inp.closest("label").append(el("span",{class:"hint",style:"font-weight:400"},"from the CRM")); } }
         $("snapSaved").textContent = s.updatedAt ? `Last saved ${new Date(s.updatedAt).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}` : "Not entered yet";
       }
@@ -1465,7 +1469,13 @@ tfoot td{border-bottom:none;font-weight:700} .total td{border-top:2px solid var(
       // YouTube only gives today's subscriber count, so it's saved to the current month; the last check of the month is the month-end figure
       const subs = data.sources?.youtube?.subscribers;
       if (subs != null) await db.collection("kpis").doc(ym(new Date())).set({ month:ym(new Date()), meta:{ ytSubs:subs, ytSubsAt:Date.now() } }, { merge:true });
-      const sources = { ...(data.sources||{}), insights: ins.configured ? { configured:true, used:ins.used||{}, errors:ins.errors||{}, count:Object.keys(ins.used||{}).length } : { configured:false } };
+      // Messenger inquiries → inquiries received and answered within 24 hrs (only months fully covered by this check)
+      const inbox = data.inbox || {};
+      if (inbox.months) for (const [k, v] of Object.entries(inbox.months)) {
+        if (k+"-01" < since) continue;
+        await db.collection("kpis").doc(k).set({ month:k, meta:{ inquiries:v.inquiries, answered24:v.answered24, inquiriesLate:v.late, inquiriesPending:v.pending, avgReplyHours:v.avgReplyHours, inboxAt:Date.now() } }, { merge:true });
+      }
+      const sources = { ...(data.sources||{}), messenger: inbox.configured ? (inbox.error ? { configured:true, error:inbox.error } : { configured:true, count:inbox.conversations||0 }) : { configured:false }, insights: ins.configured ? { configured:true, used:ins.used||{}, errors:ins.errors||{}, count:Object.keys(ins.used||{}).length } : { configured:false } };
       await ref.set({ lastRun:Date.now(), runningUntil:0, sources, lastResult:result, lastError:"", by:me }, { merge:true });
       if (force) toast(`Checked: ${result.matched} marked Posted, ${result.added} added`);
     } catch(e) {
@@ -1486,7 +1496,7 @@ tfoot td{border-bottom:none;font-weight:700} .total td{border-top:2px solid var(
       return x.configured ? el("span",{class:"sync-ok"}, `${name} ✓ ${x.count??0}`) : el("span",{class:"sync-off"}, `${name}: not set up`); };
     return [
       el("span",{}, syncing ? "Checking platforms…" : s.lastRun ? `Platforms checked ${new Date(s.lastRun).toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}` : "Platforms not checked yet"),
-      tag("YouTube","youtube"), tag("Facebook","facebook"), insightsTag(src.insights), el("span",{class:"sync-off"},"LinkedIn and Website: counted from links in the planner"),
+      tag("YouTube","youtube"), tag("Facebook","facebook"), insightsTag(src.insights), tag("Messenger","messenger"), el("span",{class:"sync-off"},"LinkedIn and Website: counted from links in the planner"),
       s.lastError ? el("span",{class:"sync-err"}, s.lastError) : null,
       canWrite ? el("button",{type:"button",class:"small",disabled:syncing,onclick:()=>platformSync(true)},"Check now") : null ];
   }
